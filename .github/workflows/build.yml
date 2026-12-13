@@ -1,1 +1,55 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
 
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Susun fail (letak fail .dart dalam lib/)
+        run: |
+          mkdir -p lib
+          for f in main makeup camera_view net; do
+            if [ -f "$f.dart" ]; then mv "$f.dart" lib/; fi
+          done
+
+      - name: Jana folder Android
+        run: |
+          flutter create --platforms=android --project-name makeup_battle /tmp/scaffold
+          cp -r /tmp/scaffold/android ./android
+
+      - name: Tambah kebenaran kamera dan rangkaian
+        run: |
+          python3 - <<'PY'
+          p = "android/app/src/main/AndroidManifest.xml"
+          s = open(p).read()
+          perms = """
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.CAMERA" />
+              <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+          """
+          s = s.replace("<application", perms + "\n    <application", 1)
+          open(p, "w").write(s)
+          PY
+
+      - run: flutter pub get
+      - run: flutter build apk --release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: makeup-battle-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
