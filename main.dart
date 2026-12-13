@@ -5,7 +5,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:image_gallery_saver_plus/image_gallery_saver_plus.dart';
+import 'package:gal/gal.dart';
 import 'package:network_info_plus/network_info_plus.dart';
 
 import 'camera_view.dart';
@@ -833,12 +833,14 @@ class ResultsView extends StatelessWidget {
     final me = state.players[state.myId];
     final bytes = myHiResPhoto ?? me?.photo;
     if (bytes == null) return;
-    final res = await ImageGallerySaverPlus.saveImage(
-      bytes,
-      quality: 100,
-      name: 'makeup_battle_${DateTime.now().millisecondsSinceEpoch}',
-    );
-    final ok = (res is Map) && (res['isSuccess'] == true);
+    var ok = false;
+    try {
+      if (!await Gal.hasAccess()) await Gal.requestAccess();
+      await Gal.putImageBytes(bytes);
+      ok = true;
+    } catch (_) {
+      ok = false;
+    }
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(ok ? 'Foto disimpan ke galeri.' : 'Gagal simpan foto.')));
