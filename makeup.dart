@@ -280,17 +280,15 @@ class MakeupPainter extends CustomPainter {
         width: rect.width * 1.35,
         height: rect.height * 2.4,
       );
+      final r = oval.width / 2;
       final shader = ui.Gradient.radial(
-        oval.center,
-        oval.width / 2,
+        Offset.zero,
+        r,
         [
           color.withValues(alpha: look.intensity[Tool.eyeshadow]! * 0.75),
           color.withValues(alpha: 0),
         ],
         const [0.35, 1.0],
-        TileMode.clamp,
-        Matrix4.diagonal3Values(1, oval.height / oval.width, 1).storage,
-        oval.center,
       );
       // Hadkan kepada kawasan di atas garis mata supaya tidak menutup bola mata.
       canvas.save();
@@ -298,7 +296,10 @@ class MakeupPainter extends CustomPainter {
       canvas.clipPath(
         Path.combine(PathOperation.difference, Path()..addRect(oval.inflate(4)), eyePath),
       );
-      canvas.drawOval(oval, Paint()..shader = shader);
+      // Lukis bulatan beralun, kemudian regangkan menjadi bujur.
+      canvas.translate(oval.center.dx, oval.center.dy);
+      canvas.scale(1, oval.height / oval.width);
+      canvas.drawCircle(Offset.zero, r, Paint()..shader = shader);
       canvas.restore();
     }
   }
