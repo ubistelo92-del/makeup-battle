@@ -1,17 +1,889 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
+import 'package:camera/camera.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:gal/gal.dart';
+import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 import 'package:network_info_plus/network_info_plus.dart';
 
-import 'camera_view.dart';
-import 'makeup.dart';
-import 'net.dart';
+// ===== net.dart =====
+const int kPort = 4040;
 
+/// Mesej antara hos dan pemain. Format: baris JSON, dipisahkan '\n'.
+/// Foto dihantar sebagai base64 dalam medan "img".
+class Peer {
+  Peer(this.socket) {
+    socket
+        .cast<List<int>>()
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .listen(
+      (line) {
+        try {
+          _in.add(jsonDecode(line) as Map<String, dynamic>);
+        } catch (_) {}
+      },
+      onDone: () => _in.close(),
+      onError: (_) => _in.close(),
+      cancelOnError: true,
+    );
+  }
+
+  final Socket socket;
+  final StreamController<Map<String, dynamic>> _in =
+      StreamController<Map<String, dynamic>>.broadcast();
+  String name = '';
+  String id = '';
+
+  Stream<Map<String, dynamic>> get messages => _in.stream;
+
+  void send(Map<String, dynamic> m) {
+    try {
+      socket.write('${jsonEncode(m)}\n');
+    } catch (_) {}
+  }
+
+  void close() {
+    try {
+      socket.destroy();
+    } catch (_) {}
+  }
+}
+
+class PlayerInfo {
+  PlayerInfo(this.id, this.name);
+  final String id;
+  final String name;
+  Uint8List? photo;
+  int votes = 0;
+}
+
+enum Phase { lobby, playing, voting, results }
+
+/// Keadaan permainan yang dikongsi (hos ialah sumber kebenaran).
+class GameState extends ChangeNotifier {
+  Phase phase = Phase.lobby;
+  String theme = '';
+  int durationSec = 120;
+  int endsAtMs = 0;
+  final Map<String, PlayerInfo> players = {};
+  String myId = '';
+  String? votedFor;
+
+  void reset() {
+    phase = Phase.lobby;
+    theme = '';
+    for (final p in players.values) {
+      p.photo = null;
+      p.votes = 0;
+    }
+    votedFor = null;
+    notifyListeners();
+  }
+
+  void changed() => notifyListeners();
+}
+
+/// Hos: satu telefon bukak hotspot, jalankan server ini.
+class HostService {
+  HostService(this.state, this.hostName);
+
+  final GameState state;
+  final String hostName;
+  ServerSocket? _server;
+  final List<Peer> _peers = [];
+  Timer? _ticker;
+
+  Future<void> start() async {
+    _server = await ServerSocket.bind(InternetAddress.anyIPv4, kPort,
+        shared: true);
+    state.myId = 'host';
+    state.players['host'] = PlayerInfo('host', hostName);
+    state.changed();
+    _server!.listen(_onClient);
+  }
+
+  void _onClient(Socket s) {
+    final peer = Peer(s);
+    peer.messages.listen((m) => _onMessage(peer, m), onDone: () {
+      _peers.remove(peer);
+      if (peer.id.isNotEmpty && state.phase == Phase.lobby) {
+        state.players.remove(peer.id);
+      }
+      _broadcastState();
+      state.changed();
+    });
+  }
+
+  void _onMessage(Peer peer, Map<String, dynamic> m) {
+    switch (m['t']) {
+      case 'join':
+        if (state.phase != Phase.lobby) {
+          peer.send({'t': 'error', 'msg': 'Permainan sudah bermula.'});
+          peer.close();
+          return;
+        }
+        peer.id = 'p${_peers.length + 1}_${DateTime.now().millisecondsSinceEpoch % 10000}';
+        peer.name = (m['name'] as String? ?? 'Pemain').trim();
+        if (peer.name.isEmpty) peer.name = 'Pemain';
+        _peers.add(peer);
+        state.players[peer.id] = PlayerInfo(peer.id, peer.name);
+        peer.send({'t': 'welcome', 'id': peer.id});
+        _broadcastState();
+        state.changed();
+        break;
+      case 'photo':
+        final p = state.players[peer.id];
+        if (p != null && state.phase == Phase.playing) {
+          p.photo = base64Decode(m['img'] as String);
+          state.changed();
+          _checkAllSubmitted();
+        }
+        break;
+      case 'vote':
+        _registerVote(peer.id, m['for'] as String?);
+        break;
+    }
+  }
+
+  void hostSubmitPhoto(Uint8List bytes) {
+    final p = state.players['host'];
+    if (p == null || state.phase != Phase.playing) return;
+    p.photo = bytes;
+    state.changed();
+    _checkAllSubmitted();
+  }
+
+  void hostVote(String target) => _registerVote('host', target);
+
+  final Map<String, String> _votes = {};
+
+  void _registerVote(String voter, String? target) {
+    if (state.phase != Phase.voting) return;
+    if (target == null || target == voter) return; // tak boleh undi diri sendiri
+    if (!state.players.containsKey(target)) return;
+    _votes[voter] = target;
+    if (voter == 'host') state.votedFor = target;
+    state.changed();
+    if (_votes.length >= state.players.length) _finishVoting();
+  }
+
+  void startGame(String theme, int seconds) {
+    if (state.phase != Phase.lobby) return;
+    state.theme = theme;
+    state.durationSec = seconds;
+    state.phase = Phase.playing;
+    state.endsAtMs =
+        DateTime.now().millisecondsSinceEpoch + seconds * 1000;
+    _votes.clear();
+    state.votedFor = null;
+    _broadcastState();
+    state.changed();
+    _ticker?.cancel();
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      state.changed();
+      // Beri tempoh 4 saat selepas masa tamat supaya foto auto-hantar sempat sampai.
+      if (state.phase == Phase.playing &&
+          DateTime.now().millisecondsSinceEpoch >= state.endsAtMs + 4000) {
+        _startVoting();
+      }
+    });
+  }
+
+  void _checkAllSubmitted() {
+    if (state.players.values.every((p) => p.photo != null)) _startVoting();
+  }
+
+  void _startVoting() {
+    if (state.phase != Phase.playing) return;
+    // Mod latihan: seorang sahaja, terus ke keputusan.
+    if (state.players.length == 1) {
+      _finishVoting();
+      return;
+    }
+    state.phase = Phase.voting;
+    _broadcastState(withPhotos: true);
+    state.changed();
+  }
+
+  void _finishVoting() {
+    for (final p in state.players.values) {
+      p.votes = 0;
+    }
+    for (final t in _votes.values) {
+      state.players[t]?.votes += 1;
+    }
+    state.phase = Phase.results;
+    _ticker?.cancel();
+    _broadcastState(withPhotos: true);
+    state.changed();
+  }
+
+  void forceFinishVoting() {
+    if (state.phase == Phase.voting) _finishVoting();
+  }
+
+  void playAgain() {
+    state.reset();
+    _votes.clear();
+    _broadcastState();
+  }
+
+  void _broadcastState({bool withPhotos = false}) {
+    final msg = {
+      't': 'state',
+      'phase': state.phase.name,
+      'theme': state.theme,
+      // Hantar baki masa (bukan masa mutlak) supaya jam telefon yang tak sama tak jadi masalah.
+      'remainingMs': state.endsAtMs - DateTime.now().millisecondsSinceEpoch,
+      'players': [
+        for (final p in state.players.values)
+          {
+            'id': p.id,
+            'name': p.name,
+            'votes': p.votes,
+            if (withPhotos && p.photo != null) 'img': base64Encode(p.photo!),
+          }
+      ],
+    };
+    for (final peer in _peers) {
+      peer.send(msg);
+    }
+  }
+
+  Future<void> stop() async {
+    _ticker?.cancel();
+    for (final p in _peers) {
+      p.close();
+    }
+    await _server?.close();
+  }
+}
+
+/// Pemain: sambung ke IP hos (gateway hotspot).
+class ClientService {
+  ClientService(this.state, this.playerName);
+
+  final GameState state;
+  final String playerName;
+  Peer? _peer;
+  String? lastError;
+
+  Future<void> connect(String hostIp) async {
+    final s = await Socket.connect(hostIp, kPort,
+        timeout: const Duration(seconds: 6));
+    final peer = Peer(s);
+    _peer = peer;
+    peer.messages.listen(_onMessage, onDone: () {
+      lastError ??= 'Sambungan terputus.';
+      state.changed();
+    });
+    peer.send({'t': 'join', 'name': playerName});
+  }
+
+  void _onMessage(Map<String, dynamic> m) {
+    switch (m['t']) {
+      case 'welcome':
+        state.myId = m['id'] as String;
+        break;
+      case 'error':
+        lastError = m['msg'] as String?;
+        break;
+      case 'state':
+        final newPhase =
+            Phase.values.firstWhere((e) => e.name == m['phase']);
+        if (newPhase == Phase.lobby && state.phase != Phase.lobby) {
+          state.votedFor = null;
+        }
+        state.phase = newPhase;
+        state.theme = m['theme'] as String? ?? '';
+        state.endsAtMs = DateTime.now().millisecondsSinceEpoch +
+            (m['remainingMs'] as int? ?? 0);
+        final ids = <String>{};
+        for (final raw in (m['players'] as List)) {
+          final d = raw as Map<String, dynamic>;
+          final id = d['id'] as String;
+          ids.add(id);
+          final p = state.players.putIfAbsent(
+              id, () => PlayerInfo(id, d['name'] as String));
+          p.votes = d['votes'] as int? ?? 0;
+          if (d['img'] != null) p.photo = base64Decode(d['img'] as String);
+          if (newPhase == Phase.lobby) p.photo = null;
+        }
+        state.players.removeWhere((k, _) => !ids.contains(k));
+        state.changed();
+        break;
+    }
+  }
+
+  void sendPhoto(Uint8List bytes) =>
+      _peer?.send({'t': 'photo', 'img': base64Encode(bytes)});
+
+  void vote(String target) {
+    state.votedFor = target;
+    _peer?.send({'t': 'vote', 'for': target});
+    state.changed();
+  }
+
+  void close() => _peer?.close();
+}
+
+
+// ===== makeup.dart =====
+/// Kategori alat makeup.
+enum Tool { lipstick, blush, eyeshadow, eyeliner, brow }
+
+extension ToolInfo on Tool {
+  String get label => switch (this) {
+        Tool.lipstick => 'Lipstik',
+        Tool.blush => 'Blusher',
+        Tool.eyeshadow => 'Eyeshadow',
+        Tool.eyeliner => 'Eyeliner',
+        Tool.brow => 'Kening',
+      };
+
+  IconData get icon => switch (this) {
+        Tool.lipstick => Icons.favorite,
+        Tool.blush => Icons.face_retouching_natural,
+        Tool.eyeshadow => Icons.remove_red_eye,
+        Tool.eyeliner => Icons.edit,
+        Tool.brow => Icons.horizontal_rule,
+      };
+
+  List<Color> get palette => switch (this) {
+        Tool.lipstick => const [
+            Color(0xFFD32F2F),
+            Color(0xFFE91E63),
+            Color(0xFFAD1457),
+            Color(0xFFFF7043),
+            Color(0xFF8E24AA),
+            Color(0xFF6D2E2E),
+          ],
+        Tool.blush => const [
+            Color(0xFFFF8A80),
+            Color(0xFFF06292),
+            Color(0xFFFFAB91),
+            Color(0xFFCE93D8),
+            Color(0xFFE57373),
+          ],
+        Tool.eyeshadow => const [
+            Color(0xFF7E57C2),
+            Color(0xFF26A69A),
+            Color(0xFFFFB300),
+            Color(0xFF42A5F5),
+            Color(0xFFEC407A),
+            Color(0xFF8D6E63),
+          ],
+        Tool.eyeliner => const [
+            Color(0xFF111111),
+            Color(0xFF4E342E),
+            Color(0xFF1A237E),
+            Color(0xFF004D40),
+          ],
+        Tool.brow => const [
+            Color(0xFF212121),
+            Color(0xFF4E342E),
+            Color(0xFF8D6E63),
+          ],
+      };
+}
+
+/// Pilihan makeup semasa. Setiap alat: warna (null = tiada) dan keamatan.
+class MakeupLook extends ChangeNotifier {
+  final Map<Tool, Color?> colors = {for (final t in Tool.values) t: null};
+  final Map<Tool, double> intensity = {
+    Tool.lipstick: 0.75,
+    Tool.blush: 0.5,
+    Tool.eyeshadow: 0.6,
+    Tool.eyeliner: 0.9,
+    Tool.brow: 0.6,
+  };
+
+  void setColor(Tool t, Color? c) {
+    colors[t] = c;
+    notifyListeners();
+  }
+
+  void setIntensity(Tool t, double v) {
+    intensity[t] = v;
+    notifyListeners();
+  }
+
+  void clearAll() {
+    for (final t in Tool.values) {
+      colors[t] = null;
+    }
+    notifyListeners();
+  }
+
+  int get toolsUsed => colors.values.where((c) => c != null).length;
+}
+
+// ---------------------------------------------------------------------------
+// Pemetaan koordinat: ML Kit (piksel imej) -> skrin
+// ---------------------------------------------------------------------------
+
+class CoordMapper {
+  CoordMapper({
+    required this.canvas,
+    required this.image,
+    required this.rotation,
+    required this.lens,
+  });
+
+  final Size canvas;
+  final Size image; // saiz mentah CameraImage
+  final InputImageRotation rotation;
+  final CameraLensDirection lens;
+
+  double _x(double x) {
+    switch (rotation) {
+      case InputImageRotation.rotation90deg:
+        return x * canvas.width / (Platform.isIOS ? image.width : image.height);
+      case InputImageRotation.rotation270deg:
+        return canvas.width -
+            x * canvas.width / (Platform.isIOS ? image.width : image.height);
+      case InputImageRotation.rotation0deg:
+      case InputImageRotation.rotation180deg:
+        return lens == CameraLensDirection.back
+            ? x * canvas.width / image.width
+            : canvas.width - x * canvas.width / image.width;
+    }
+  }
+
+  double _y(double y) {
+    switch (rotation) {
+      case InputImageRotation.rotation90deg:
+      case InputImageRotation.rotation270deg:
+        return y * canvas.height / (Platform.isIOS ? image.height : image.width);
+      case InputImageRotation.rotation0deg:
+      case InputImageRotation.rotation180deg:
+        return y * canvas.height / image.height;
+    }
+  }
+
+  Offset pt(math.Point<int> p) => Offset(_x(p.x.toDouble()), _y(p.y.toDouble()));
+  List<Offset> pts(List<math.Point<int>>? l) =>
+      l == null ? const [] : l.map(pt).toList();
+}
+
+// ---------------------------------------------------------------------------
+// Pelukis makeup
+// ---------------------------------------------------------------------------
+
+class MakeupPainter extends CustomPainter {
+  MakeupPainter({
+    required this.faces,
+    required this.imageSize,
+    required this.rotation,
+    required this.lens,
+    required this.look,
+  }) : super(repaint: look);
+
+  final List<Face> faces;
+  final Size imageSize;
+  final InputImageRotation rotation;
+  final CameraLensDirection lens;
+  final MakeupLook look;
+
+  Path _poly(List<Offset> p, {bool close = true}) {
+    final path = Path();
+    if (p.isEmpty) return path;
+    path.moveTo(p.first.dx, p.first.dy);
+    for (var i = 1; i < p.length; i++) {
+      path.lineTo(p[i].dx, p[i].dy);
+    }
+    if (close) path.close();
+    return path;
+  }
+
+  /// Laluan melengkung (lebih lembut) melalui titik menggunakan titik tengah.
+  Path _smooth(List<Offset> p) {
+    final path = Path();
+    if (p.length < 3) return _poly(p);
+    final mid0 = (p[0] + p[1]) / 2;
+    path.moveTo(mid0.dx, mid0.dy);
+    for (var i = 1; i < p.length; i++) {
+      final a = p[i];
+      final b = p[(i + 1) % p.length];
+      final m = (a + b) / 2;
+      path.quadraticBezierTo(a.dx, a.dy, m.dx, m.dy);
+    }
+    path.close();
+    return path;
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (faces.isEmpty) return;
+    final map = CoordMapper(
+        canvas: size, image: imageSize, rotation: rotation, lens: lens);
+
+    for (final face in faces) {
+      final faceW = (map.pt(math.Point(face.boundingBox.right.toInt(),
+                      face.boundingBox.top.toInt())) -
+                  map.pt(math.Point(face.boundingBox.left.toInt(),
+                      face.boundingBox.top.toInt())))
+              .distance;
+
+      _eyeshadow(canvas, face, map, faceW);
+      _blush(canvas, face, map, faceW);
+      _brows(canvas, face, map);
+      _eyeliner(canvas, face, map, faceW);
+      _lips(canvas, face, map);
+    }
+  }
+
+  Color _c(Tool t) =>
+      look.colors[t]!.withValues(alpha: look.intensity[t]!.clamp(0.05, 1.0));
+
+  void _lips(Canvas canvas, Face face, CoordMapper map) {
+    final color = look.colors[Tool.lipstick];
+    if (color == null) return;
+    final upTop = map.pts(face.contours[FaceContourType.upperLipTop]?.points);
+    final upBot = map.pts(face.contours[FaceContourType.upperLipBottom]?.points);
+    final loTop = map.pts(face.contours[FaceContourType.lowerLipTop]?.points);
+    final loBot = map.pts(face.contours[FaceContourType.lowerLipBottom]?.points);
+    if (upTop.isEmpty || loBot.isEmpty) return;
+
+    final outer = _smooth([...upTop, ...loBot.reversed]);
+    final inner = _smooth([...upBot, ...loTop.reversed]);
+    final lips = Path.combine(PathOperation.difference, outer, inner);
+
+    final paint = Paint()
+      ..color = _c(Tool.lipstick)
+      ..style = PaintingStyle.fill
+      ..blendMode = BlendMode.srcOver
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.2);
+    canvas.drawPath(lips, paint);
+
+    // Kilau halus pada bibir bawah.
+    if (loBot.length > 4) {
+      final c = loBot[loBot.length ~/ 2];
+      canvas.drawCircle(
+        c + const Offset(0, -4),
+        3,
+        Paint()
+          ..color = Colors.white.withValues(alpha: 0.25)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3),
+      );
+    }
+  }
+
+  void _blush(Canvas canvas, Face face, CoordMapper map, double faceW) {
+    final color = look.colors[Tool.blush];
+    if (color == null) return;
+    final radius = faceW * 0.20;
+    for (final type in [FaceLandmarkType.leftCheek, FaceLandmarkType.rightCheek]) {
+      final lm = face.landmarks[type];
+      if (lm == null) continue;
+      final c = map.pt(lm.position);
+      final shader = ui.Gradient.radial(
+        c,
+        radius,
+        [
+          color.withValues(alpha: look.intensity[Tool.blush]! * 0.6),
+          color.withValues(alpha: 0),
+        ],
+      );
+      canvas.drawCircle(c, radius, Paint()..shader = shader);
+    }
+  }
+
+  void _eyeshadow(Canvas canvas, Face face, CoordMapper map, double faceW) {
+    final color = look.colors[Tool.eyeshadow];
+    if (color == null) return;
+    for (final type in [FaceContourType.leftEye, FaceContourType.rightEye]) {
+      final eye = map.pts(face.contours[type]?.points);
+      if (eye.isEmpty) continue;
+      final rect = _bounds(eye);
+      // Bentuk bujur di atas kelopak mata, lebih besar daripada mata.
+      final center = rect.center + Offset(0, -rect.height * 0.9);
+      final oval = Rect.fromCenter(
+        center: center,
+        width: rect.width * 1.35,
+        height: rect.height * 2.4,
+      );
+      final r = oval.width / 2;
+      final shader = ui.Gradient.radial(
+        Offset.zero,
+        r,
+        [
+          color.withValues(alpha: look.intensity[Tool.eyeshadow]! * 0.75),
+          color.withValues(alpha: 0),
+        ],
+        const [0.35, 1.0],
+      );
+      // Hadkan kepada kawasan di atas garis mata supaya tidak menutup bola mata.
+      canvas.save();
+      final eyePath = _smooth(eye);
+      canvas.clipPath(
+        Path.combine(PathOperation.difference, Path()..addRect(oval.inflate(4)), eyePath),
+      );
+      // Lukis bulatan beralun, kemudian regangkan menjadi bujur.
+      canvas.translate(oval.center.dx, oval.center.dy);
+      canvas.scale(1, oval.height / oval.width);
+      canvas.drawCircle(Offset.zero, r, Paint()..shader = shader);
+      canvas.restore();
+    }
+  }
+
+  void _eyeliner(Canvas canvas, Face face, CoordMapper map, double faceW) {
+    final color = look.colors[Tool.eyeliner];
+    if (color == null) return;
+    for (final type in [FaceContourType.leftEye, FaceContourType.rightEye]) {
+      final eye = map.pts(face.contours[type]?.points);
+      if (eye.length < 6) continue;
+      canvas.drawPath(
+        _smooth(eye),
+        Paint()
+          ..color = _c(Tool.eyeliner)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(1.5, faceW * 0.012)
+          ..strokeJoin = StrokeJoin.round
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+  }
+
+  void _brows(Canvas canvas, Face face, CoordMapper map) {
+    final color = look.colors[Tool.brow];
+    if (color == null) return;
+    for (final pair in [
+      [FaceContourType.leftEyebrowTop, FaceContourType.leftEyebrowBottom],
+      [FaceContourType.rightEyebrowTop, FaceContourType.rightEyebrowBottom],
+    ]) {
+      final top = map.pts(face.contours[pair[0]]?.points);
+      final bot = map.pts(face.contours[pair[1]]?.points);
+      if (top.isEmpty || bot.isEmpty) continue;
+      final path = _smooth([...top, ...bot.reversed]);
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = _c(Tool.brow)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.5),
+      );
+    }
+  }
+
+  Rect _bounds(List<Offset> p) {
+    var l = p.first.dx, r = p.first.dx, t = p.first.dy, b = p.first.dy;
+    for (final o in p) {
+      l = math.min(l, o.dx);
+      r = math.max(r, o.dx);
+      t = math.min(t, o.dy);
+      b = math.max(b, o.dy);
+    }
+    return Rect.fromLTRB(l, t, r, b);
+  }
+
+  @override
+  bool shouldRepaint(covariant MakeupPainter old) =>
+      old.faces != faces || old.lens != lens || old.rotation != rotation;
+}
+
+
+// ===== camera_view.dart =====
+/// Paparan kamera + pengesanan muka + makeup. Guna [MakeupCameraState.capture]
+/// untuk ambil foto (termasuk makeup) sebagai PNG.
+class MakeupCamera extends StatefulWidget {
+  const MakeupCamera({super.key, required this.look});
+  final MakeupLook look;
+
+  @override
+  State<MakeupCamera> createState() => MakeupCameraState();
+}
+
+class MakeupCameraState extends State<MakeupCamera> with WidgetsBindingObserver {
+  final GlobalKey _boundaryKey = GlobalKey();
+  CameraController? _controller;
+  List<CameraDescription> _cameras = [];
+  int _camIndex = 0;
+  late final FaceDetector _detector = FaceDetector(
+    options: FaceDetectorOptions(
+      enableContours: true,
+      enableLandmarks: true,
+      performanceMode: FaceDetectorMode.fast,
+    ),
+  );
+  bool _busy = false;
+  List<Face> _faces = [];
+  Size _imageSize = Size.zero;
+  InputImageRotation _rotation = InputImageRotation.rotation0deg;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _init();
+  }
+
+  Future<void> _init() async {
+    try {
+      _cameras = await availableCameras();
+      if (_cameras.isEmpty) {
+        setState(() => _error = 'Tiada kamera dijumpai.');
+        return;
+      }
+      // Mula dengan kamera depan jika ada.
+      final front = _cameras.indexWhere(
+          (c) => c.lensDirection == CameraLensDirection.front);
+      _camIndex = front >= 0 ? front : 0;
+      await _start();
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Kamera gagal dibuka: $e');
+    }
+  }
+
+  Future<void> _start() async {
+    final old = _controller;
+    _controller = null;
+    if (mounted) setState(() => _faces = []);
+    await old?.stopImageStream().catchError((_) {});
+    await old?.dispose();
+
+    final cam = _cameras[_camIndex];
+    final c = CameraController(
+      cam,
+      ResolutionPreset.medium,
+      enableAudio: false,
+      imageFormatGroup: ImageFormatGroup.nv21, // Android
+    );
+    await c.initialize();
+    await c.lockCaptureOrientation(DeviceOrientation.portraitUp);
+    await c.startImageStream(_onFrame);
+    if (!mounted) return;
+    setState(() => _controller = c);
+  }
+
+  Future<void> switchCamera() async {
+    if (_cameras.length < 2) return;
+    _camIndex = (_camIndex + 1) % _cameras.length;
+    await _start();
+  }
+
+  Future<void> _onFrame(CameraImage image) async {
+    if (_busy) return;
+    _busy = true;
+    try {
+      final cam = _cameras[_camIndex];
+      final rotation =
+          InputImageRotationValue.fromRawValue(cam.sensorOrientation);
+      final format = InputImageFormatValue.fromRawValue(image.format.raw);
+      if (rotation == null ||
+          format == null ||
+          image.planes.length != 1) {
+        return;
+      }
+      final input = InputImage.fromBytes(
+        bytes: image.planes.first.bytes,
+        metadata: InputImageMetadata(
+          size: Size(image.width.toDouble(), image.height.toDouble()),
+          rotation: rotation,
+          format: format,
+          bytesPerRow: image.planes.first.bytesPerRow,
+        ),
+      );
+      final faces = await _detector.processImage(input);
+      if (!mounted) return;
+      setState(() {
+        _faces = faces;
+        _imageSize = Size(image.width.toDouble(), image.height.toDouble());
+        _rotation = rotation;
+      });
+    } catch (_) {
+      // abaikan bingkai yang gagal
+    } finally {
+      _busy = false;
+    }
+  }
+
+  /// Tangkap foto (paparan kamera + makeup) sebagai PNG.
+  Future<Uint8List?> capture({double pixelRatio = 1.0}) async {
+    final ctx = _boundaryKey.currentContext;
+    if (ctx == null) return null;
+    final boundary = ctx.findRenderObject() as RenderRepaintBoundary;
+    final ui.Image img = await boundary.toImage(pixelRatio: pixelRatio);
+    final data = await img.toByteData(format: ui.ImageByteFormat.png);
+    return data?.buffer.asUint8List();
+  }
+
+  bool get hasFace => _faces.isNotEmpty;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final c = _controller;
+    if (c == null || !c.value.isInitialized) return;
+    if (state == AppLifecycleState.inactive) {
+      c.stopImageStream().catchError((_) {});
+      c.dispose();
+      _controller = null;
+    } else if (state == AppLifecycleState.resumed) {
+      _start();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _controller?.stopImageStream().catchError((_) {});
+    _controller?.dispose();
+    _detector.close();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_error != null) {
+      return Center(
+          child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Text(_error!, textAlign: TextAlign.center),
+      ));
+    }
+    final c = _controller;
+    if (c == null || !c.value.isInitialized) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final lens = _cameras[_camIndex].lensDirection;
+    return Center(
+      child: AspectRatio(
+        aspectRatio: 1 / c.value.aspectRatio,
+        child: RepaintBoundary(
+          key: _boundaryKey,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              CameraPreview(c),
+              if (_imageSize != Size.zero)
+                CustomPaint(
+                  painter: MakeupPainter(
+                    faces: _faces,
+                    imageSize: _imageSize,
+                    rotation: _rotation,
+                    lens: lens,
+                    look: widget.look,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+
+// ===== main.dart =====
 /// Foto beresolusi tinggi milik pemain ini (untuk disimpan ke galeri).
 Uint8List? myHiResPhoto;
 
@@ -865,8 +1737,8 @@ class ResultsView extends StatelessWidget {
                 winners.isEmpty
                     ? 'Tiada undian diterima.'
                     : winners.length == 1
-                        ? '🏆 Pemenang: ${winners.first.name}!'
-                        : '🏆 Seri: ${winners.map((w) => w.name).join(', ')}',
+                        ? '馃弳 Pemenang: ${winners.first.name}!'
+                        : '馃弳 Seri: ${winners.map((w) => w.name).join(', ')}',
                 style: Theme.of(context)
                     .textTheme
                     .headlineSmall
@@ -875,7 +1747,7 @@ class ResultsView extends StatelessWidget {
               ),
             )
           else
-            const Center(child: Text('Mod latihan: cantik! 💄')),
+            const Center(child: Text('Mod latihan: cantik! 馃拕')),
           const SizedBox(height: 16),
           for (var i = 0; i < ranked.length; i++)
             Card(
