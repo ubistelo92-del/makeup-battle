@@ -338,79 +338,27 @@ class ClientService {
 
 
 // ===== makeup.dart =====
-/// Semua alat makeup.
-enum Tool {
-  foundation,
-  lipstick,
-  blush,
-  eyeshadow,
-  eyeliner,
-  lashes,
-  brow,
-  contour,
-  highlight,
-  freckles,
-  glitter,
-  stickers,
-  brush,
-}
-
-const List<String> kEmojis = [
-  '💖',
-  '⭐',
-  '✨',
-  '🎀',
-  '🌸',
-  '💎',
-  '🦋',
-  '🔥',
-  '👑',
-  '😍',
-  '🌈',
-  '🍓',
-];
+/// Kategori alat makeup.
+enum Tool { lipstick, blush, eyeshadow, eyeliner, brow }
 
 extension ToolInfo on Tool {
   String get label => switch (this) {
-        Tool.foundation => 'Foundation',
         Tool.lipstick => 'Lipstik',
         Tool.blush => 'Blusher',
         Tool.eyeshadow => 'Eyeshadow',
         Tool.eyeliner => 'Eyeliner',
-        Tool.lashes => 'Bulu mata',
         Tool.brow => 'Kening',
-        Tool.contour => 'Kontur',
-        Tool.highlight => 'Highlighter',
-        Tool.freckles => 'Bintik',
-        Tool.glitter => 'Glitter',
-        Tool.stickers => 'Stiker',
-        Tool.brush => 'Berus',
       };
 
   IconData get icon => switch (this) {
-        Tool.foundation => Icons.face,
         Tool.lipstick => Icons.favorite,
         Tool.blush => Icons.face_retouching_natural,
         Tool.eyeshadow => Icons.remove_red_eye,
         Tool.eyeliner => Icons.edit,
-        Tool.lashes => Icons.visibility,
         Tool.brow => Icons.horizontal_rule,
-        Tool.contour => Icons.contrast,
-        Tool.highlight => Icons.wb_sunny,
-        Tool.freckles => Icons.grain,
-        Tool.glitter => Icons.auto_awesome,
-        Tool.stickers => Icons.emoji_emotions,
-        Tool.brush => Icons.brush,
       };
 
   List<Color> get palette => switch (this) {
-        Tool.foundation => const [
-            Color(0xFFF5D0B5),
-            Color(0xFFE8B896),
-            Color(0xFFD39B73),
-            Color(0xFFB57A55),
-            Color(0xFF8D5A3C),
-          ],
         Tool.lipstick => const [
             Color(0xFFD32F2F),
             Color(0xFFE91E63),
@@ -440,106 +388,24 @@ extension ToolInfo on Tool {
             Color(0xFF1A237E),
             Color(0xFF004D40),
           ],
-        Tool.lashes => const [
-            Color(0xFF111111),
-            Color(0xFF4E342E),
-          ],
         Tool.brow => const [
             Color(0xFF212121),
             Color(0xFF4E342E),
             Color(0xFF8D6E63),
           ],
-        Tool.contour => const [
-            Color(0xFF8D5A3C),
-            Color(0xFF6D4C41),
-            Color(0xFFA1665A),
-          ],
-        Tool.highlight => const [
-            Color(0xFFFFF3D6),
-            Color(0xFFFFE082),
-            Color(0xFFFFD6E0),
-            Color(0xFFE3F2FD),
-          ],
-        Tool.freckles => const [
-            Color(0xFF8D5A3C),
-            Color(0xFF6D4C41),
-          ],
-        Tool.glitter => const [
-            Color(0xFFFFD54F),
-            Color(0xFFE0E0E0),
-            Color(0xFFFF80AB),
-            Color(0xFF80D8FF),
-            Color(0xFFD1C4E9),
-          ],
-        Tool.stickers => const <Color>[],
-        Tool.brush => const [
-            Color(0xFFE91E63),
-            Color(0xFFD32F2F),
-            Color(0xFFFFEB3B),
-            Color(0xFF4CAF50),
-            Color(0xFF2196F3),
-            Color(0xFF9C27B0),
-            Color(0xFFFFFFFF),
-            Color(0xFF111111),
-          ],
       };
-
-  /// Alat yang dilukis dengan jari (tidak bergantung pada pengesanan muka).
-  bool get isManual => this == Tool.stickers || this == Tool.brush;
-
-  String get sliderLabel => isManual ? 'Saiz' : 'Keamatan';
 }
 
-/// Tanda yang dilukis/diletak dengan jari. Koordinat dinormalkan (0..1).
-abstract class Mark {}
-
-class Stroke extends Mark {
-  Stroke(this.color, this.width);
-  final Color color;
-  final double width; // pecahan lebar kanvas
-  final List<Offset> pts = [];
-}
-
-class Sticker extends Mark {
-  Sticker(this.emoji, this.pos, this.size);
-  final String emoji;
-  final Offset pos;
-  final double size; // pecahan lebar kanvas
-}
-
-/// Pilihan makeup semasa.
+/// Pilihan makeup semasa. Setiap alat: warna (null = tiada) dan keamatan.
 class MakeupLook extends ChangeNotifier {
-  MakeupLook() {
-    colors[Tool.brush] = const Color(0xFFE91E63);
-  }
-
-  Tool active = Tool.lipstick;
-  String emoji = kEmojis.first;
-
   final Map<Tool, Color?> colors = {for (final t in Tool.values) t: null};
   final Map<Tool, double> intensity = {
-    Tool.foundation: 0.5,
     Tool.lipstick: 0.75,
     Tool.blush: 0.5,
     Tool.eyeshadow: 0.6,
     Tool.eyeliner: 0.9,
-    Tool.lashes: 0.9,
     Tool.brow: 0.6,
-    Tool.contour: 0.5,
-    Tool.highlight: 0.7,
-    Tool.freckles: 0.8,
-    Tool.glitter: 0.8,
-    Tool.stickers: 0.5,
-    Tool.brush: 0.4,
   };
-  final List<Mark> marks = [];
-
-  bool get canUndo => marks.isNotEmpty;
-
-  void setActive(Tool t) {
-    active = t;
-    notifyListeners();
-  }
 
   void setColor(Tool t, Color? c) {
     colors[t] = c;
@@ -551,32 +417,14 @@ class MakeupLook extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setEmoji(String e) {
-    emoji = e;
-    notifyListeners();
-  }
-
-  void addMark(Mark m) {
-    marks.add(m);
-    notifyListeners();
-  }
-
-  void touch() => notifyListeners();
-
-  void undo() {
-    if (marks.isEmpty) return;
-    marks.removeLast();
-    notifyListeners();
-  }
-
   void clearAll() {
     for (final t in Tool.values) {
       colors[t] = null;
     }
-    colors[Tool.brush] = const Color(0xFFE91E63);
-    marks.clear();
     notifyListeners();
   }
+
+  int get toolsUsed => colors.values.where((c) => c != null).length;
 }
 
 // ---------------------------------------------------------------------------
@@ -646,16 +494,6 @@ class MakeupPainter extends CustomPainter {
   final CameraLensDirection lens;
   final MakeupLook look;
 
-  static const List<FaceContourType> _eyes = [
-    FaceContourType.leftEye,
-    FaceContourType.rightEye,
-  ];
-
-  static const List<FaceLandmarkType> _cheeks = [
-    FaceLandmarkType.leftCheek,
-    FaceLandmarkType.rightCheek,
-  ];
-
   Path _poly(List<Offset> p, {bool close = true}) {
     final path = Path();
     if (p.isEmpty) return path;
@@ -685,267 +523,27 @@ class MakeupPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (faces.isNotEmpty && imageSize != Size.zero) {
-      final map = CoordMapper(
-          canvas: size, image: imageSize, rotation: rotation, lens: lens);
+    if (faces.isEmpty) return;
+    final map = CoordMapper(
+        canvas: size, image: imageSize, rotation: rotation, lens: lens);
 
-      for (final face in faces) {
-        final box = face.boundingBox;
-        final faceW = (map.pt(math.Point(box.right.toInt(), box.top.toInt())) -
-                map.pt(math.Point(box.left.toInt(), box.top.toInt())))
-            .distance;
+    for (final face in faces) {
+      final faceW = (map.pt(math.Point(face.boundingBox.right.toInt(),
+                      face.boundingBox.top.toInt())) -
+                  map.pt(math.Point(face.boundingBox.left.toInt(),
+                      face.boundingBox.top.toInt())))
+              .distance;
 
-        _foundation(canvas, face, map);
-        _contour(canvas, face, map, faceW);
-        _blush(canvas, face, map, faceW);
-        _highlight(canvas, face, map, faceW);
-        _eyeshadow(canvas, face, map);
-        _glitter(canvas, face, map);
-        _brows(canvas, face, map);
-        _eyeliner(canvas, face, map, faceW);
-        _lashes(canvas, face, map, faceW);
-        _lips(canvas, face, map);
-        _freckles(canvas, face, map, faceW);
-      }
+      _eyeshadow(canvas, face, map, faceW);
+      _blush(canvas, face, map, faceW);
+      _brows(canvas, face, map);
+      _eyeliner(canvas, face, map, faceW);
+      _lips(canvas, face, map);
     }
-    _marks(canvas, size);
   }
 
   Color _c(Tool t) =>
       look.colors[t]!.withValues(alpha: look.intensity[t]!.clamp(0.05, 1.0));
-
-  // --- Foundation: warna kulit pada seluruh muka (kecuali mata dan bibir) ---
-  void _foundation(Canvas canvas, Face face, CoordMapper map) {
-    final color = look.colors[Tool.foundation];
-    if (color == null) return;
-    final oval = map.pts(face.contours[FaceContourType.face]?.points);
-    if (oval.length < 5) return;
-    var path = _smooth(oval);
-    for (final type in _eyes) {
-      final eye = map.pts(face.contours[type]?.points);
-      if (eye.length > 4) {
-        path = Path.combine(PathOperation.difference, path, _smooth(eye));
-      }
-    }
-    final up = map.pts(face.contours[FaceContourType.upperLipTop]?.points);
-    final lo = map.pts(face.contours[FaceContourType.lowerLipBottom]?.points);
-    if (up.isNotEmpty && lo.isNotEmpty) {
-      path = Path.combine(
-          PathOperation.difference, path, _smooth([...up, ...lo.reversed]));
-    }
-    canvas.drawPath(
-      path,
-      Paint()
-        ..color = color.withValues(
-            alpha: (look.intensity[Tool.foundation]! * 0.55).clamp(0.05, 1.0))
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5),
-    );
-  }
-
-  // --- Kontur: bayang gelap di tepi muka ---
-  void _contour(Canvas canvas, Face face, CoordMapper map, double faceW) {
-    final color = look.colors[Tool.contour];
-    if (color == null) return;
-    final oval = map.pts(face.contours[FaceContourType.face]?.points);
-    if (oval.length < 5) return;
-    final facePath = _smooth(oval);
-    canvas.save();
-    canvas.clipPath(facePath);
-    canvas.drawPath(
-      facePath,
-      Paint()
-        ..color = color.withValues(
-            alpha: (look.intensity[Tool.contour]! * 0.6).clamp(0.05, 1.0))
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = math.max(4.0, faceW * 0.16)
-        ..maskFilter =
-            MaskFilter.blur(BlurStyle.normal, math.max(2.0, faceW * 0.05)),
-    );
-    canvas.restore();
-  }
-
-  void _blush(Canvas canvas, Face face, CoordMapper map, double faceW) {
-    final color = look.colors[Tool.blush];
-    if (color == null) return;
-    final radius = math.max(8.0, faceW * 0.20);
-    for (final type in _cheeks) {
-      final lm = face.landmarks[type];
-      if (lm == null) continue;
-      final c = map.pt(lm.position);
-      final shader = ui.Gradient.radial(
-        c,
-        radius,
-        [
-          color.withValues(alpha: look.intensity[Tool.blush]! * 0.6),
-          color.withValues(alpha: 0),
-        ],
-      );
-      canvas.drawCircle(c, radius, Paint()..shader = shader);
-    }
-  }
-
-  // --- Highlighter: batang hidung dan tulang pipi ---
-  void _highlight(Canvas canvas, Face face, CoordMapper map, double faceW) {
-    final color = look.colors[Tool.highlight];
-    if (color == null) return;
-    final a = look.intensity[Tool.highlight]!.clamp(0.05, 1.0);
-    final bridge = map.pts(face.contours[FaceContourType.noseBridge]?.points);
-    if (bridge.length >= 2) {
-      canvas.drawLine(
-        bridge.first,
-        bridge.last,
-        Paint()
-          ..color = color.withValues(alpha: a * 0.85)
-          ..strokeWidth = math.max(3.0, faceW * 0.05)
-          ..strokeCap = StrokeCap.round
-          ..maskFilter =
-              MaskFilter.blur(BlurStyle.normal, math.max(1.5, faceW * 0.02)),
-      );
-    }
-    for (final type in _cheeks) {
-      final lm = face.landmarks[type];
-      if (lm == null) continue;
-      final c = map.pt(lm.position) + Offset(0, -faceW * 0.07);
-      canvas.drawOval(
-        Rect.fromCenter(
-            center: c, width: faceW * 0.22, height: faceW * 0.09),
-        Paint()
-          ..color = color.withValues(alpha: a * 0.7)
-          ..maskFilter =
-              MaskFilter.blur(BlurStyle.normal, math.max(2.0, faceW * 0.03)),
-      );
-    }
-  }
-
-  void _eyeshadow(Canvas canvas, Face face, CoordMapper map) {
-    final color = look.colors[Tool.eyeshadow];
-    if (color == null) return;
-    for (final type in _eyes) {
-      final eye = map.pts(face.contours[type]?.points);
-      if (eye.isEmpty) continue;
-      final rect = _bounds(eye);
-      // Bentuk bujur di atas kelopak mata, lebih besar daripada mata.
-      final center = rect.center + Offset(0, -rect.height * 0.9);
-      final oval = Rect.fromCenter(
-        center: center,
-        width: rect.width * 1.35,
-        height: rect.height * 2.4,
-      );
-      final r = oval.width / 2;
-      final shader = ui.Gradient.radial(
-        Offset.zero,
-        r,
-        [
-          color.withValues(alpha: look.intensity[Tool.eyeshadow]! * 0.75),
-          color.withValues(alpha: 0),
-        ],
-        const [0.35, 1.0],
-      );
-      // Hadkan kepada kawasan di atas garis mata supaya tidak menutup bola mata.
-      canvas.save();
-      final eyePath = _smooth(eye);
-      canvas.clipPath(
-        Path.combine(PathOperation.difference,
-            Path()..addRect(oval.inflate(4)), eyePath),
-      );
-      // Lukis bulatan beralun, kemudian regangkan menjadi bujur.
-      canvas.translate(oval.center.dx, oval.center.dy);
-      canvas.scale(1, oval.height / oval.width);
-      canvas.drawCircle(Offset.zero, r, Paint()..shader = shader);
-      canvas.restore();
-    }
-  }
-
-  // --- Glitter: kerlipan di atas kelopak mata ---
-  void _glitter(Canvas canvas, Face face, CoordMapper map) {
-    final color = look.colors[Tool.glitter];
-    if (color == null) return;
-    final t = DateTime.now().millisecondsSinceEpoch / 250.0;
-    final base = look.intensity[Tool.glitter]!;
-    for (final type in _eyes) {
-      final eye = map.pts(face.contours[type]?.points);
-      if (eye.isEmpty) continue;
-      final rect = _bounds(eye);
-      final center = rect.center + Offset(0, -rect.height * 0.9);
-      final rx = rect.width * 0.7;
-      final ry = rect.height * 1.2;
-      final rnd = math.Random(type == FaceContourType.leftEye ? 3 : 5);
-      for (var i = 0; i < 18; i++) {
-        final ang = rnd.nextDouble() * 2 * math.pi;
-        final rad = math.sqrt(rnd.nextDouble());
-        final p = center + Offset(math.cos(ang) * rx * rad, math.sin(ang) * ry * rad);
-        final tw = 0.35 + 0.65 * (0.5 + 0.5 * math.sin(t + i * 1.7));
-        canvas.drawCircle(
-          p,
-          1.3 + rnd.nextDouble() * 1.7,
-          Paint()..color = color.withValues(alpha: (base * tw).clamp(0.0, 1.0)),
-        );
-      }
-    }
-  }
-
-  void _eyeliner(Canvas canvas, Face face, CoordMapper map, double faceW) {
-    final color = look.colors[Tool.eyeliner];
-    if (color == null) return;
-    for (final type in _eyes) {
-      final eye = map.pts(face.contours[type]?.points);
-      if (eye.length < 6) continue;
-      canvas.drawPath(
-        _smooth(eye),
-        Paint()
-          ..color = _c(Tool.eyeliner)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = math.max(1.5, faceW * 0.012)
-          ..strokeJoin = StrokeJoin.round
-          ..strokeCap = StrokeCap.round,
-      );
-    }
-  }
-
-  // --- Bulu mata: garis pendek di tepi atas mata ---
-  void _lashes(Canvas canvas, Face face, CoordMapper map, double faceW) {
-    final color = look.colors[Tool.lashes];
-    if (color == null) return;
-    for (final type in _eyes) {
-      final eye = map.pts(face.contours[type]?.points);
-      if (eye.length < 6) continue;
-      final cen = _bounds(eye).center;
-      final paint = Paint()
-        ..color = _c(Tool.lashes)
-        ..strokeWidth = math.max(1.2, faceW * 0.008)
-        ..strokeCap = StrokeCap.round;
-      for (final p in eye) {
-        if (p.dy > cen.dy) continue; // hanya tepi atas
-        final dir = p - cen;
-        final len = dir.distance;
-        if (len == 0) continue;
-        final u = dir / len;
-        final l = faceW * 0.035;
-        canvas.drawLine(
-            p, p + Offset(u.dx * l, u.dy * l - faceW * 0.015), paint);
-      }
-    }
-  }
-
-  void _brows(Canvas canvas, Face face, CoordMapper map) {
-    final color = look.colors[Tool.brow];
-    if (color == null) return;
-    for (final pair in [
-      [FaceContourType.leftEyebrowTop, FaceContourType.leftEyebrowBottom],
-      [FaceContourType.rightEyebrowTop, FaceContourType.rightEyebrowBottom],
-    ]) {
-      final top = map.pts(face.contours[pair[0]]?.points);
-      final bot = map.pts(face.contours[pair[1]]?.points);
-      if (top.isEmpty || bot.isEmpty) continue;
-      final path = _smooth([...top, ...bot.reversed]);
-      canvas.drawPath(
-        path,
-        Paint()
-          ..color = _c(Tool.brow)
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.5),
-      );
-    }
-  }
 
   void _lips(Canvas canvas, Face face, CoordMapper map) {
     final color = look.colors[Tool.lipstick];
@@ -980,74 +578,99 @@ class MakeupPainter extends CustomPainter {
     }
   }
 
-  // --- Bintik (freckles) pada pipi dan hidung ---
-  void _freckles(Canvas canvas, Face face, CoordMapper map, double faceW) {
-    final color = look.colors[Tool.freckles];
+  void _blush(Canvas canvas, Face face, CoordMapper map, double faceW) {
+    final color = look.colors[Tool.blush];
     if (color == null) return;
-    final centers = <Offset>[];
-    for (final type in _cheeks) {
+    final radius = faceW * 0.20;
+    for (final type in [FaceLandmarkType.leftCheek, FaceLandmarkType.rightCheek]) {
       final lm = face.landmarks[type];
-      if (lm != null) centers.add(map.pt(lm.position));
-    }
-    final nose = face.landmarks[FaceLandmarkType.noseBase];
-    if (nose != null) {
-      centers.add(map.pt(nose.position) + Offset(0, -faceW * 0.05));
-    }
-    final rnd = math.Random(11);
-    final paint = Paint()..color = _c(Tool.freckles);
-    for (final c in centers) {
-      for (var i = 0; i < 14; i++) {
-        final ang = rnd.nextDouble() * 2 * math.pi;
-        final rad = math.sqrt(rnd.nextDouble()) * faceW * 0.1;
-        canvas.drawCircle(
-          c + Offset(math.cos(ang) * rad, math.sin(ang) * rad),
-          1.2 + rnd.nextDouble() * 1.6,
-          paint,
-        );
-      }
+      if (lm == null) continue;
+      final c = map.pt(lm.position);
+      final shader = ui.Gradient.radial(
+        c,
+        radius,
+        [
+          color.withValues(alpha: look.intensity[Tool.blush]! * 0.6),
+          color.withValues(alpha: 0),
+        ],
+      );
+      canvas.drawCircle(c, radius, Paint()..shader = shader);
     }
   }
 
-  // --- Berus dan stiker (dilukis dengan jari) ---
-  void _marks(Canvas canvas, Size size) {
-    for (final m in look.marks) {
-      if (m is Stroke) {
-        if (m.pts.isEmpty) continue;
-        final w = m.width * size.width;
-        if (m.pts.length == 1) {
-          canvas.drawCircle(
-            Offset(m.pts[0].dx * size.width, m.pts[0].dy * size.height),
-            w / 2,
-            Paint()..color = m.color,
-          );
-          continue;
-        }
-        final path = Path()
-          ..moveTo(m.pts[0].dx * size.width, m.pts[0].dy * size.height);
-        for (var i = 1; i < m.pts.length; i++) {
-          path.lineTo(m.pts[i].dx * size.width, m.pts[i].dy * size.height);
-        }
-        canvas.drawPath(
-          path,
-          Paint()
-            ..color = m.color
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = w
-            ..strokeCap = StrokeCap.round
-            ..strokeJoin = StrokeJoin.round,
-        );
-      } else if (m is Sticker) {
-        final tp = TextPainter(
-          text: TextSpan(
-              text: m.emoji, style: TextStyle(fontSize: m.size * size.width)),
-          textDirection: TextDirection.ltr,
-        )..layout();
-        tp.paint(
-          canvas,
-          Offset(m.pos.dx * size.width - tp.width / 2,
-              m.pos.dy * size.height - tp.height / 2),
-        );
-      }
+  void _eyeshadow(Canvas canvas, Face face, CoordMapper map, double faceW) {
+    final color = look.colors[Tool.eyeshadow];
+    if (color == null) return;
+    for (final type in [FaceContourType.leftEye, FaceContourType.rightEye]) {
+      final eye = map.pts(face.contours[type]?.points);
+      if (eye.isEmpty) continue;
+      final rect = _bounds(eye);
+      // Bentuk bujur di atas kelopak mata, lebih besar daripada mata.
+      final center = rect.center + Offset(0, -rect.height * 0.9);
+      final oval = Rect.fromCenter(
+        center: center,
+        width: rect.width * 1.35,
+        height: rect.height * 2.4,
+      );
+      final r = oval.width / 2;
+      final shader = ui.Gradient.radial(
+        Offset.zero,
+        r,
+        [
+          color.withValues(alpha: look.intensity[Tool.eyeshadow]! * 0.75),
+          color.withValues(alpha: 0),
+        ],
+        const [0.35, 1.0],
+      );
+      // Hadkan kepada kawasan di atas garis mata supaya tidak menutup bola mata.
+      canvas.save();
+      final eyePath = _smooth(eye);
+      canvas.clipPath(
+        Path.combine(PathOperation.difference, Path()..addRect(oval.inflate(4)), eyePath),
+      );
+      // Lukis bulatan beralun, kemudian regangkan menjadi bujur.
+      canvas.translate(oval.center.dx, oval.center.dy);
+      canvas.scale(1, oval.height / oval.width);
+      canvas.drawCircle(Offset.zero, r, Paint()..shader = shader);
+      canvas.restore();
+    }
+  }
+
+  void _eyeliner(Canvas canvas, Face face, CoordMapper map, double faceW) {
+    final color = look.colors[Tool.eyeliner];
+    if (color == null) return;
+    for (final type in [FaceContourType.leftEye, FaceContourType.rightEye]) {
+      final eye = map.pts(face.contours[type]?.points);
+      if (eye.length < 6) continue;
+      canvas.drawPath(
+        _smooth(eye),
+        Paint()
+          ..color = _c(Tool.eyeliner)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(1.5, faceW * 0.012)
+          ..strokeJoin = StrokeJoin.round
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+  }
+
+  void _brows(Canvas canvas, Face face, CoordMapper map) {
+    final color = look.colors[Tool.brow];
+    if (color == null) return;
+    for (final pair in [
+      [FaceContourType.leftEyebrowTop, FaceContourType.leftEyebrowBottom],
+      [FaceContourType.rightEyebrowTop, FaceContourType.rightEyebrowBottom],
+    ]) {
+      final top = map.pts(face.contours[pair[0]]?.points);
+      final bot = map.pts(face.contours[pair[1]]?.points);
+      if (top.isEmpty || bot.isEmpty) continue;
+      final path = _smooth([...top, ...bot.reversed]);
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = _c(Tool.brow)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.5),
+      );
     }
   }
 
@@ -1096,19 +719,11 @@ class MakeupCameraState extends State<MakeupCamera> with WidgetsBindingObserver 
   Size _imageSize = Size.zero;
   InputImageRotation _rotation = InputImageRotation.rotation0deg;
   String? _error;
-  String? _frameProblem;
-  int _frames = 0;
-  Timer? _twinkle;
-  Stroke? _currentStroke;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    // Untuk kesan kerlipan glitter.
-    _twinkle = Timer.periodic(const Duration(milliseconds: 120), (_) {
-      if (widget.look.colors[Tool.glitter] != null) widget.look.touch();
-    });
     _init();
   }
 
@@ -1167,12 +782,8 @@ class MakeupCameraState extends State<MakeupCamera> with WidgetsBindingObserver 
       if (rotation == null ||
           format == null ||
           image.planes.length != 1) {
-        _frameProblem =
-            'Format kamera tidak disokong (${image.format.raw}, ${image.planes.length} plane)';
-        if (mounted) setState(() {});
         return;
       }
-      _frameProblem = null;
       final input = InputImage.fromBytes(
         bytes: image.planes.first.bytes,
         metadata: InputImageMetadata(
@@ -1184,7 +795,6 @@ class MakeupCameraState extends State<MakeupCamera> with WidgetsBindingObserver 
       );
       final faces = await _detector.processImage(input);
       if (!mounted) return;
-      _frames++;
       setState(() {
         _faces = faces;
         _imageSize = Size(image.width.toDouble(), image.height.toDouble());
@@ -1226,7 +836,6 @@ class MakeupCameraState extends State<MakeupCamera> with WidgetsBindingObserver 
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _controller?.stopImageStream().catchError((_) {});
-    _twinkle?.cancel();
     _controller?.dispose();
     _detector.close();
     super.dispose();
@@ -1246,89 +855,28 @@ class MakeupCameraState extends State<MakeupCamera> with WidgetsBindingObserver 
       return const Center(child: CircularProgressIndicator());
     }
     final lens = _cameras[_camIndex].lensDirection;
-    final look = widget.look;
     return Center(
       child: AspectRatio(
         aspectRatio: 1 / c.value.aspectRatio,
-        child: LayoutBuilder(builder: (context, box) {
-          Offset norm(Offset p) =>
-              Offset(p.dx / box.maxWidth, p.dy / box.maxHeight);
-          return GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTapUp: (d) {
-              if (look.active == Tool.stickers) {
-                look.addMark(Sticker(look.emoji, norm(d.localPosition),
-                    0.06 + look.intensity[Tool.stickers]! * 0.2));
-              } else if (look.active == Tool.brush) {
-                final st = Stroke(look.colors[Tool.brush] ?? Colors.pink,
-                    0.01 + look.intensity[Tool.brush]! * 0.05);
-                st.pts.add(norm(d.localPosition));
-                look.addMark(st);
-              }
-            },
-            onPanStart: (d) {
-              if (look.active != Tool.brush) return;
-              _currentStroke = Stroke(look.colors[Tool.brush] ?? Colors.pink,
-                  0.01 + look.intensity[Tool.brush]! * 0.05)
-                ..pts.add(norm(d.localPosition));
-              look.addMark(_currentStroke!);
-            },
-            onPanUpdate: (d) {
-              if (look.active != Tool.brush || _currentStroke == null) return;
-              _currentStroke!.pts.add(norm(d.localPosition));
-              look.touch();
-            },
-            onPanEnd: (_) => _currentStroke = null,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                RepaintBoundary(
-                  key: _boundaryKey,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      CameraPreview(c),
-                      CustomPaint(
-                        painter: MakeupPainter(
-                          faces: _faces,
-                          imageSize: _imageSize,
-                          rotation: _rotation,
-                          lens: lens,
-                          look: look,
-                        ),
-                      ),
-                    ],
+        child: RepaintBoundary(
+          key: _boundaryKey,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              CameraPreview(c),
+              if (_imageSize != Size.zero)
+                CustomPaint(
+                  painter: MakeupPainter(
+                    faces: _faces,
+                    imageSize: _imageSize,
+                    rotation: _rotation,
+                    lens: lens,
+                    look: widget.look,
                   ),
                 ),
-                // Penunjuk status (tidak masuk dalam foto).
-                Positioned(
-                  left: 8,
-                  top: 8,
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: _faces.isNotEmpty
-                          ? Colors.green.shade700
-                          : Colors.orange.shade800,
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      _frameProblem ??
-                          (_faces.isNotEmpty
-                              ? 'Muka dikesan'
-                              : _frames == 0
-                                  ? 'Memulakan pengesanan...'
-                                  : 'Muka tidak dikesan - hadapkan muka ke kamera. Berus & stiker masih boleh digunakan.'),
-                      style:
-                          const TextStyle(color: Colors.white, fontSize: 11),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          );
-        }),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1763,6 +1311,7 @@ class PlayView extends StatefulWidget {
 class _PlayViewState extends State<PlayView> {
   final MakeupLook _look = MakeupLook();
   final GlobalKey<MakeupCameraState> _cam = GlobalKey();
+  Tool _tool = Tool.lipstick;
   Timer? _timer;
   bool _submitted = false;
   bool _submitting = false;
@@ -1874,6 +1423,8 @@ class _PlayViewState extends State<PlayView> {
             Expanded(child: MakeupCamera(key: _cam, look: _look)),
             _Toolbar(
               look: _look,
+              tool: _tool,
+              onTool: (t) => setState(() => _tool = t),
               onSwitchCamera: () => _cam.currentState?.switchCamera(),
               onSubmit: _submit,
             ),
@@ -1887,11 +1438,15 @@ class _PlayViewState extends State<PlayView> {
 class _Toolbar extends StatelessWidget {
   const _Toolbar({
     required this.look,
+    required this.tool,
+    required this.onTool,
     required this.onSwitchCamera,
     required this.onSubmit,
   });
 
   final MakeupLook look;
+  final Tool tool;
+  final ValueChanged<Tool> onTool;
   final VoidCallback onSwitchCamera;
   final VoidCallback onSubmit;
 
@@ -1903,7 +1458,6 @@ class _Toolbar extends StatelessWidget {
       child: ListenableBuilder(
         listenable: look,
         builder: (context, _) {
-          final tool = look.active;
           final selected = look.colors[tool];
           return Column(
             mainAxisSize: MainAxisSize.min,
@@ -1919,80 +1473,42 @@ class _Toolbar extends StatelessWidget {
                           avatar: Icon(t.icon, size: 16),
                           label: Text(t.label),
                           selected: tool == t,
-                          onSelected: (_) => look.setActive(t),
+                          onSelected: (_) => onTool(t),
                         ),
                       ),
                   ],
                 ),
               ),
               const SizedBox(height: 6),
-              if (tool == Tool.stickers)
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      for (final e in kEmojis)
-                        GestureDetector(
-                          onTap: () => look.setEmoji(e),
-                          child: Container(
-                            margin: const EdgeInsets.symmetric(horizontal: 3),
-                            padding: const EdgeInsets.all(4),
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(
-                                color: look.emoji == e
-                                    ? Colors.black
-                                    : Colors.grey.shade300,
-                                width: look.emoji == e ? 3 : 1,
-                              ),
-                            ),
-                            child: Text(e, style: const TextStyle(fontSize: 24)),
-                          ),
-                        ),
-                    ],
-                  ),
-                )
-              else
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    _Swatch(
+                      color: null,
+                      selected: selected == null,
+                      onTap: () => look.setColor(tool, null),
+                    ),
+                    for (final c in tool.palette)
                       _Swatch(
-                        color: null,
-                        selected: selected == null,
-                        onTap: () => look.setColor(tool, null),
+                        color: c,
+                        selected: selected == c,
+                        onTap: () => look.setColor(tool, c),
                       ),
-                      for (final c in tool.palette)
-                        _Swatch(
-                          color: c,
-                          selected: selected == c,
-                          onTap: () => look.setColor(tool, c),
-                        ),
-                    ],
-                  ),
+                  ],
                 ),
-              if (tool.isManual)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(
-                    tool == Tool.brush
-                        ? 'Seret jari pada muka untuk melukis'
-                        : 'Ketuk pada muka untuk letak stiker',
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                ),
+              ),
               Row(
                 children: [
                   const SizedBox(width: 8),
-                  Text(tool.sliderLabel),
+                  const Text('Keamatan'),
                   Expanded(
                     child: Slider(
                       value: look.intensity[tool]!,
                       min: 0.1,
                       max: 1.0,
-                      onChanged: (selected == null && tool != Tool.stickers)
-                          ? null
-                          : (v) => look.setIntensity(tool, v),
+                      onChanged:
+                          selected == null ? null : (v) => look.setIntensity(tool, v),
                     ),
                   ),
                 ],
@@ -2003,12 +1519,6 @@ class _Toolbar extends StatelessWidget {
                     onPressed: onSwitchCamera,
                     icon: const Icon(Icons.cameraswitch),
                     tooltip: 'Tukar kamera',
-                  ),
-                  const SizedBox(width: 8),
-                  IconButton.outlined(
-                    onPressed: look.canUndo ? look.undo : null,
-                    icon: const Icon(Icons.undo),
-                    tooltip: 'Buat asal',
                   ),
                   const SizedBox(width: 8),
                   IconButton.outlined(
