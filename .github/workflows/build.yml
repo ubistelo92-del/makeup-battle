@@ -30,17 +30,21 @@ jobs:
           flutter create --platforms=android --project-name makeup_battle /tmp/scaffold
           cp -r /tmp/scaffold/android ./android
 
-      - name: Tambah kebenaran kamera dan rangkaian
+      - name: Tambah kebenaran rangkaian
         run: |
           python3 - <<'PY'
           p = "android/app/src/main/AndroidManifest.xml"
           s = open(p).read()
           perms = """
               <uses-permission android:name="android.permission.INTERNET" />
-              <uses-permission android:name="android.permission.CAMERA" />
               <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
               <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
               <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+              <queries>
+                  <intent>
+                      <action android:name="android.media.action.IMAGE_CAPTURE" />
+                  </intent>
+              </queries>
           """
           s = s.replace("<application", perms + "\n    <application", 1)
           open(p, "w").write(s)
