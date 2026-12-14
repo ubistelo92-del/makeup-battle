@@ -1,5 +1,5 @@
 name: makeup_battle
-description: Game pertandingan makeup AR berbilang pemain melalui hotspot.
+description: Game pertandingan makeup pada gambar, berbilang pemain melalui hotspot.
 publish_to: "none"
 version: 1.0.0+1
 
@@ -9,8 +9,10 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  camera: ^0.11.0
   google_mlkit_face_detection: ^0.11.0
+  image_picker: ^1.1.2
+  shared_preferences: ^2.3.2
+  path_provider: ^2.1.4
   network_info_plus: ^6.0.0
   gal: ^2.3.0
 
